@@ -1,6 +1,7 @@
 import { calculateAchievements } from '../../src/utils/season.js';
 import { hasPerm, PERMS } from './api.js';
-import { col, db } from './firebase.js';
+import { transaction } from '../db.js';
+import { lockSettings } from '../store.js';
 import { loadState, matchesOfSeason, OFFICIAL_MIN_GAMES, sortRanking, STARTING_RATING } from './data.js';
 import { MAX_PLAYERS, MIN_PLAYERS, openLobby } from './lobby.js';
 import { castVote, createMatch, describeOutcome, findLatestPendingMatch, forceCancel, setMatchMessage } from './match.js';
@@ -427,21 +428,16 @@ export const commands = [
  * não existir). Um usuário fica ligado a um único jogador.
  */
 async function link(userId, target, who) {
-    return db.runTransaction(async (tx) => {
-        const notes = []; // recriado a cada tentativa da transação
-        const previous = await tx.get(col.players.where('discordId', '==', userId));
-        const ref = target.id ? col.players.doc(target.id) : col.players.doc();
-        for (const d of previous.docs) {
-            if (d.id !== ref.id) {
-                tx.update(d.ref, { discordId: null });
-                notes.push(`${who} deixou de estar vinculado a **${d.data().name}**.`);
-            }
-        }
+    return transaction(async (q) => {
+        await lockSettings(q);
+        const notes = [];
+        const previous = await q(
+            'UPDATE players SET discord_id = NULL WHERE discord_id = $1 AND id IS DISTINCT FROM $2 RETURNING name', [userId, target.id ?? null]);
+        for (const { name } of previous) notes.push(`${who} deixou de estar vinculado a **${name}**.`);
         if (target.id) {
-            tx.update(ref, { discordId: userId });
+            await q('UPDATE players SET discord_id = $2 WHERE id = $1', [target.id, userId]);
         } else {
-            // Mesmo formato do cadastro de jogador do site (addPlayer).
-            tx.create(ref, { name: target.name, total: 0, vitorias: 0, derrotas: 0, rating: STARTING_RATING, streak: [], discordId: userId });
+            await q('INSERT INTO players (name, discord_id) VALUES ($1, $2)', [target.name, userId]);
             notes.push(`Jogador **${target.name}** criado no ranking com ${STARTING_RATING} PDL.`);
         }
         return notes;

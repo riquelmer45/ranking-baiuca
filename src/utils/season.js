@@ -91,10 +91,9 @@ export function getPlayersForSeason(players, history, season, currentSeason) {
     }
 }
 
-// Configurações antigas continuam intactas no Firestore.
 export function resolveSeason(value) {
     const number = Number(/^Season ([1-9]\d*)$/.exec(value)?.[1]);
-    return Number.isSafeInteger(number) && number >= 3 ? value : 'Season 3';
+    return Number.isSafeInteger(number) && number >= 1 ? value : 'Season 1';
 }
 
 export function getSeasonOptions(currentSeason) {

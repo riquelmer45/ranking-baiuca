@@ -2,8 +2,8 @@ import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import './index.css'
 
-// Para reabrir o site, troque true por false e publique novamente.
-const SITE_PAUSADO = true
+// Para pausar o site, troque false por true e publique novamente.
+const SITE_PAUSADO = false
 const screen = SITE_PAUSADO
   ? import('./components/PauseScreen.jsx')
   : import('./App.jsx')

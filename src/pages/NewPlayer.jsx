@@ -4,7 +4,7 @@ import { AppContext } from '../context/AppState';
 
 function NewPlayer() {
     const [name, setName] = useState('');
-    const [success, setSuccess] = useState(false);
+    const [created, setCreated] = useState(null); // { name, password }
     const { addPlayer } = useContext(AppContext);
     const navigate = useNavigate();
 
@@ -16,11 +16,10 @@ function NewPlayer() {
         if (saving || !name.trim()) return;
         setSaving(true);
         setError('');
-        setSuccess(false);
+        setCreated(null);
         try {
-            await addPlayer(name.trim());
+            setCreated(await addPlayer(name.trim()));
             setName('');
-            setSuccess(true);
         } catch (err) {
             setError(err.code ? 'Não foi possível cadastrar o jogador. Tente novamente.' : err.message);
         } finally {
@@ -40,14 +39,21 @@ function NewPlayer() {
             <div className="glass-panel" style={{ padding: '2rem', maxWidth: '500px', margin: '0 auto' }}>
                 <form onSubmit={handleSubmit} className="login-form" style={{ marginTop: 0 }}>
                     {error && <p role="alert">{error}</p>}
-                    {success && <div style={{ background: 'var(--win-bg)', color: 'var(--win-color)', padding: '0.8rem', borderRadius: '6px', textAlign: 'center', fontWeight: '600' }}>Jogador cadastrado com sucesso!</div>}
+                    {created && <div role="status" style={{ background: 'var(--win-bg)', color: 'var(--win-color)', padding: '0.8rem', borderRadius: '6px', textAlign: 'center', fontWeight: '600' }}>
+                        Jogador cadastrado com sucesso!
+                        {created.password ? <p style={{ margin: '0.6rem 0 0', fontWeight: 400 }}>
+                            Login de <b>{created.name}</b><br/>
+                            Senha provisória: <code style={{ fontSize: '1.15rem', userSelect: 'all' }}>{created.password}</code><br/>
+                            <small>Anote e envie para a pessoa: esta senha não aparece de novo.</small>
+                        </p> : <p style={{ margin: '0.6rem 0 0', fontWeight: 400 }}>Esse nick já tinha login. A senha continua a mesma.</p>}
+                    </div>}
                     <div className="input-group">
                         <label>Nome do Jogador</label>
                         <input 
                             type="text" 
                             value={name} 
                             disabled={saving}
-                            onChange={(e) => { setName(e.target.value); setError(''); setSuccess(false); }}
+                            onChange={(e) => { setName(e.target.value); setError(''); setCreated(null); }}
                             placeholder="Digite o nome ou nick..."
                             required
                         />

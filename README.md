@@ -1,154 +1,76 @@
 # 🏆 Ranking Baiuca
 
-Ecossistema de gerenciamento, classificação de jogadores e matchmaking para a comunidade Baiuca, composto pelo **Frontend Web (React)** e pelo **Bot de Discord (TypeScript + Firebase Admin)**.
+Site de ranking e sorteio de times da Baiuca, com bot do Discord, rodando na **Vercel** com banco **Postgres no Neon**.
 
----
+Baseado em [Laseury/ranking-baiuca](https://github.com/Laseury/ranking-baiuca), que usa Firebase. Esta versão tem banco e logins próprios: nada do que acontece aqui aparece no site original.
 
-## 📦 Estrutura do Ecossistema
+## Funcionalidades
 
-- **Site Web (`/src`):** Aplicação React + Vite com interface para ranking, histórico, estatísticas e gerenciador de partidas.
-- **Bot de Discord (`/bot`):** Submódulo Git ([bot-ranking-baiuca](https://github.com/riquelmer45/bot-ranking-baiuca)) responsável por sortear times no Discord, colher votos de vitória e sincronizar dados com o mesmo banco Firestore.
+- **Ranking** por temporada, com ranking oficial (10+ jogos) e provisório, conquistas e Hall da Fama.
+- **Organizar partida:** times equilibrados, aleatórios ou draft, e registro do resultado.
+- **Histórico, perfis e comparação** entre jogadores.
+- **Bot do Discord** (`/sortear`, `/equilibrar`, `/lobby`, `/vincular`...) no mesmo projeto da Vercel, sem servidor ligado.
 
----
-
-## 🚀 Funcionalidades
-
-### 🌐 Frontend (Web)
-- 📊 **Tabela de Classificação:** Vitórias, derrotas, taxa de vitória (winrate), sequências (streaks) e elos.
-- ⚔️ **Matchmaker:** Ferramenta para criar e balancear partidas entre os jogadores cadastrados.
-- 📜 **Histórico de Partidas:** Registro detalhado de confrontos e pontuações aplicadas.
-- 👤 **Perfis e Comparação:** Estatísticas individuais e tela de confronto direto (head-to-head).
-- 🎨 **Temas Regionais de Runeterra:** Customização visual por regiões (Demacia, Noxus, Freljord, etc.).
-- 🔐 **Autenticação:** Login protegido com Firebase Auth.
-
-### 🤖 Bot de Discord (`/api/discord` na Vercel)
-- ☁️ **Sem servidor ligado:** o bot roda dentro do site na Vercel. O Discord envia cada comando e clique para `/api/discord`.
-- 🎲 **Sorteio de Partidas:** `/sortear` e `/equilibrar` (com nomes ou @menções) e o painel `/lobby`.
-- 🗳️ **Confirmação por Votação:** Vencedores confirmados por votação dos jogadores no Discord.
-- 🔗 **Vínculo de Contas:** `/vincular` associa o usuário do Discord com seu perfil no Firestore.
-- ⚡ **Sincronização em Tempo Real:** Lê e grava nas mesmas coleções do Firestore (`players`, `history`, `bot_matches`).
-
----
-
-## 🛠️ Tecnologias
-
-- **Frontend:** React 19, Vite, React Router DOM v7, SweetAlert2, Canvas-Confetti, Firebase SDK.
-- **Bot:** Node.js (>=20), TypeScript, Discord.js v14, Firebase Admin SDK, TSX.
-- **Banco de Dados & Auth:** Google Cloud Firestore e Firebase Authentication.
-
----
-
-## 📁 Estrutura de Pastas
+## Estrutura
 
 ```text
-ranking-baiuca/
-├── api/                 # Funções da Vercel: discord.js (bot) e ranking-refresh.js
-├── server/discord/      # Código do bot que roda na Vercel
-├── scripts/             # register-commands.js (registra os comandos no Discord)
-├── bot/                 # Submódulo Git: versão antiga do bot, que roda num servidor (pm2)
-│   ├── src/             # Código-fonte do bot (TypeScript)
-│   ├── .env.example     # Exemplo de variáveis de ambiente do bot
-│   └── package.json
-├── src/                 # Código-fonte do Frontend (React)
-│   ├── assets/          # Ícones, brasões e imagens
-│   ├── components/      # Componentes de UI (Navbar, etc.)
-│   ├── context/         # Contexto global (AppContext)
-│   ├── pages/           # Páginas do sistema (Ranking, MatchMaker, History, etc.)
-│   ├── utils/           # Utilitários de cálculo e regras
-│   ├── firebase.js      # Inicialização do Firebase Web
-│   └── App.jsx          # Roteamento da aplicação
-├── .gitmodules          # Configuração do submódulo do bot
-├── package.json         # Dependências do frontend e scripts unificados
-└── vite.config.js       # Configuração do Vite
+api/             Funções da Vercel: session, state, players, matches, season (site) e discord (bot)
+db/schema.sql    Tabelas do banco
+server/          Banco (db.js), regras de gravação (store.js), login (auth.js) e bot (discord/)
+scripts/         db-setup, save-user e register-commands
+src/             Site em React
+tests/           Testes, com um Postgres em memória
+bot/             Submódulo da versão antiga do bot. Usa Firebase e NÃO conversa com este banco.
 ```
 
----
+## Rodar no computador
 
-## ⚙️ Instalação e Execução
-
-### 1. Clonando o repositório com o submódulo
-
-Para clonar o projeto completo junto com o bot:
+Precisa do Node 24 e do Neon CLI (`npm i -g neonctl`, depois `neon auth`).
 
 ```bash
-git clone --recurse-submodules https://github.com/Laseury/ranking-baiuca.git
-cd ranking-baiuca
+npm install
+cp .env.example .env      # preencha a DATABASE_URL
+npm run db:setup          # cria as tabelas; pode repetir sem perder dados
+npm run user:save -- nick # cria um login e mostra a senha provisória
+npm run dev
 ```
 
-> Se você já clonou o projeto sem a flag `--recurse-submodules`, inicialize o bot com:
-> ```bash
-> git submodule update --init --recursive
-> ```
+O `npm run dev` já atende as rotas `/api`. Testes: `npm test` e `npm run test:api`. Eles não usam o seu banco.
 
----
+> O `npm run dev` grava no banco da `DATABASE_URL`. Para experimentar sem mexer no ranking, crie uma cópia com `neon branches create --name teste` e use o endereço dela.
 
-### 2. Frontend (Web)
+## Logins
 
-1. Instale as dependências:
-   ```bash
-   npm install
-   ```
+Cada pessoa entra com o **nick** e a senha. Ao cadastrar um jogador em *Novo Jogador*, o site cria o login e mostra uma senha provisória uma única vez. No primeiro acesso, a pessoa escolhe a própria senha, que pode trocar depois em *Mudar senha*.
 
-2. Configure as credenciais no arquivo `src/firebase.js`.
-
-3. Execute em modo de desenvolvimento:
-   ```bash
-   npm run dev
-   ```
-
----
-
-### 3. Bot de Discord na Vercel (recomendado)
-
-O bot roda dentro do próprio site, sem precisar de um computador ligado.
-
-1. **Variáveis de ambiente:** no painel da Vercel (*Project > Settings > Environment Variables*), crie as variáveis listadas em [`.env.example`](.env.example):
-   - `DISCORD_PUBLIC_KEY`, `DISCORD_TOKEN` e `DISCORD_CLIENT_ID` (Discord Developer Portal);
-   - `FIREBASE_SERVICE_ACCOUNT_JSON`: o conteúdo inteiro do JSON da conta de serviço do Firebase, em uma linha.
-
-   Depois faça um novo deploy para as variáveis valerem.
-
-2. **Endereço do bot:** no [Discord Developer Portal](https://discord.com/developers/applications), em *General Information > Interactions Endpoint URL*, coloque `https://SEU-SITE.vercel.app/api/discord` e salve. O Discord testa o endereço na hora; se der erro, confira a `DISCORD_PUBLIC_KEY`.
-
-3. **Registrar os comandos** (uma vez, e de novo sempre que mudar um comando): crie um `.env` na raiz a partir do `.env.example` e rode:
-   ```bash
-   npm run discord:register
-   ```
-
-4. **Desligue o bot antigo** se ele ainda estiver rodando num servidor (`pm2 stop bot-baiuca`).
-
-> Diferença para o bot antigo: o `/sortear` e o `/equilibrar` não leem mais quem está no canal de voz (o Discord não informa isso nesse modo). Informe os nomes/@menções ou use o `/lobby`.
-
-### 4. Bot de Discord em servidor próprio (versão antiga, submódulo `bot/`)
-
-1. Instale as dependências do bot:
-   ```bash
-   npm run bot:install
-   ```
-
-2. Configure o arquivo `.env` dentro da pasta `bot/`:
-   ```bash
-   cd bot
-   cp .env.example .env
-   ```
-   Preencha as variáveis (`DISCORD_TOKEN`, `DISCORD_CLIENT_ID`, credenciais do Firebase Admin, etc.).
-
-3. Registre os comandos slash do bot no Discord:
-   ```bash
-   npm run bot:deploy-commands
-   ```
-
-4. Execute o bot em desenvolvimento:
-   ```bash
-   npm run bot:dev
-   ```
-
----
-
-## 🔄 Atualizando o Submódulo do Bot
-
-Para puxar as últimas atualizações feitas no repositório remoto do bot:
+Para criar o primeiro login, dar login a quem foi cadastrado pelo bot, ou redefinir uma senha esquecida:
 
 ```bash
-git submodule update --remote --merge
+npm run user:save -- nick
 ```
+
+Trocar ou redefinir a senha encerra as outras sessões da pessoa. Todo login pode registrar e excluir partidas da temporada atual. Para remover um login:
+
+```sql
+DELETE FROM users WHERE username = 'nick em minúsculas';
+```
+
+## Publicar na Vercel
+
+1. Importe o repositório em <https://vercel.com/new> (preset **Vite**).
+2. Em *Environment Variables*, crie `DATABASE_URL` com o valor do seu `.env`.
+3. Clique em **Deploy**.
+
+As funções rodam por padrão em `iad1` (Washington), perto da região `us-east-1` do Neon.
+
+## Bot do Discord
+
+1. Na Vercel, crie `DISCORD_PUBLIC_KEY`, `DISCORD_TOKEN` e `DISCORD_CLIENT_ID` (veja o `.env.example`) e faça um **Redeploy**.
+2. No [Discord Developer Portal](https://discord.com/developers/applications), em *General Information > Interactions Endpoint URL*, coloque `https://SEU-SITE.vercel.app/api/discord`.
+3. Com as mesmas variáveis no `.env`, registre os comandos: `npm run discord:register`.
+
+Cada aplicação do Discord aceita um endereço só. Use uma aplicação sua, separada da do site original.
+
+## Atualização dos dados
+
+O site consulta o banco a cada 30 segundos enquanto a aba está visível, e logo após cada gravação. Sem ninguém com o site aberto, o Neon suspende o banco sozinho, e o primeiro acesso depois disso pode demorar um pouco mais.

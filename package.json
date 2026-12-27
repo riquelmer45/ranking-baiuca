@@ -4,7 +4,6 @@
   "version": "0.0.0",
   "type": "module",
   "scripts": {
-    "postinstall": "node scripts/compat-jwks.js",
     "test:api": "node --no-experimental-require-module --test tests/api-runtime.mjs",
     "dev": "vite",
     "build": "vite build",
@@ -14,13 +13,15 @@
     "bot:dev": "npm --prefix bot run dev",
     "bot:build": "npm --prefix bot run build",
     "bot:deploy-commands": "npm --prefix bot run deploy-commands",
-    "discord:register": "node --env-file=.env scripts/register-commands.js"
+    "discord:register": "node --env-file=.env scripts/register-commands.js",
+    "test": "node --test tests/*.test.js",
+    "db:setup": "node --env-file=.env scripts/db-setup.js",
+    "user:save": "node --env-file=.env scripts/save-user.js"
   },
   "dependencies": {
     "@vercel/functions": "^3.12.0",
     "canvas-confetti": "^1.9.4",
-    "firebase": "^12.12.1",
-    "firebase-admin": "^14.5.1",
+    "pg": "^8.23.1",
     "react": "^19.2.5",
     "react-dom": "^19.2.5",
     "react-router-dom": "^7.14.2",
@@ -28,6 +29,7 @@
     "sweetalert2-react-content": "^5.1.2"
   },
   "devDependencies": {
+    "@electric-sql/pglite": "^0.6.4",
     "@eslint/js": "^10.0.1",
     "@types/react": "^19.2.14",
     "@types/react-dom": "^19.2.3",

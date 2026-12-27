@@ -1,5 +1,4 @@
-import { resolveSeason } from '../../src/utils/season.js';
-import { col } from './firebase.js';
+import { readHistory, readPlayers, readSettings } from '../store.js';
 // Mesma lógica de temporada do site, para bot e site mostrarem os mesmos números.
 import { getPlayersForSeason } from '../../src/utils/season.js';
 
@@ -14,21 +13,6 @@ export function matchesOfSeason(history, season) {
 /** Ordenação do ranking do site: PDL, depois taxa de vitória. */
 export function sortRanking(list) {
     return [...list].sort((a, b) => (b.pontos !== a.pontos ? b.pontos - a.pontos : b.winrate - a.winrate));
-}
-
-export async function readPlayers() {
-    const snap = await col.players.get();
-    return snap.docs.map((d) => ({ id: d.id, ...d.data() }));
-}
-
-export async function readHistory(tx) {
-    const snap = tx ? await tx.get(col.history) : await col.history.get();
-    return snap.docs.map((d) => ({ id: d.id, ...d.data() })).sort((a, b) => b.timestamp - a.timestamp);
-}
-
-export async function readCurrentSeason() {
-    const snap = await col.config.doc('season_settings').get();
-    return resolveSeason(snap.data()?.currentSeason);
 }
 
 /** Mesma conversão do site para jogadores com os números da temporada. */
@@ -47,10 +31,10 @@ export function toSeasonPlayers(players, history, season) {
 let cache = null;
 const CACHE_MS = 15_000;
 
-/** Lê jogadores, histórico e temporada atual do Firestore. */
+/** Lê jogadores, histórico e temporada atual do banco. */
 export async function loadState({ fresh = true } = {}) {
     if (!fresh && cache && Date.now() - cache.at < CACHE_MS) return cache.state;
-    const [players, history, currentSeason] = await Promise.all([readPlayers(), readHistory(), readCurrentSeason()]);
+    const [players, history, { currentSeason }] = await Promise.all([readPlayers(), readHistory(), readSettings()]);
     const state = {
         players,
         history,

@@ -1,12 +1,10 @@
-import { useContext, useEffect, useState } from 'react';
-import { collection, doc, onSnapshot, setDoc } from 'firebase/firestore';
-import { db } from '../firebase';
+import { useContext, useState } from 'react';
 import { AppContext } from '../context/AppState';
 import { dateError } from '../utils/competition';
 
 const display = value => value ? value.split('-').reverse().join('/') : 'Em aberto';
 
-function Editor({ season, calendar, close }) {
+function Editor({ season, calendar, save: saveDates, close }) {
     const [start, setStart] = useState(calendar[season]?.start || '');
     const [end, setEnd] = useState(calendar[season]?.end || '');
     const [busy, setBusy] = useState(false);
@@ -17,10 +15,10 @@ function Editor({ season, calendar, close }) {
         if (busy || invalid) return;
         setBusy(true);
         try {
-            await setDoc(doc(db, 'season_calendar', season), { start, end });
+            await saveDates(season, start, end);
             close();
-        } catch {
-            setError('Não foi possível salvar. Confira sua conexão e as permissões.');
+        } catch (error) {
+            setError(error.code ? 'Não foi possível salvar. Confira sua conexão.' : error.message);
             setBusy(false);
         }
     }
@@ -34,24 +32,14 @@ function Editor({ season, calendar, close }) {
 }
 
 export default function SeasonCalendar({ seasons }) {
-    const { user } = useContext(AppContext);
-    const [calendar, setCalendar] = useState(null);
-    const [failed, setFailed] = useState(false);
+    const { calendar, saveCalendar } = useContext(AppContext);
     const [editing, setEditing] = useState(null);
-    useEffect(() => {
-        if (!user) return;
-        return onSnapshot(collection(db, 'season_calendar'), snapshot => {
-            setCalendar(Object.fromEntries(snapshot.docs.map(d => [d.id, d.data()])));
-        }, () => setFailed(true));
-    }, [user]);
     return <section className="rb-panel">
         <div className="rb-line"><h2>Calendário das temporadas</h2></div>
         <p className="rb-note">As datas são informativas. A troca de temporada continua manual no ranking e mantém as partidas originais.</p>
-        {failed ? <p role="alert" className="rb-note">Calendário indisponível. Verifique as permissões.</p> :
-            !calendar ? <p className="rb-note">Carregando datas…</p> :
-            seasons.map(({ season, closed }) => <div key={season} className="hf-calendar">
+        {seasons.map(({ season, closed }) => <div key={season} className="hf-calendar">
                 <div><b>{season}</b><small>{closed ? 'Encerrada' : 'Em andamento'}</small></div>
-                {editing === season ? <Editor calendar={calendar} season={season} close={() => setEditing(null)}/> : <>
+                {editing === season ? <Editor calendar={calendar} save={saveCalendar} season={season} close={() => setEditing(null)}/> : <>
                     <div><small>Início</small>{display(calendar[season]?.start)}</div>
                     <div><small>Encerramento</small>{display(calendar[season]?.end)}</div>
                     <button disabled={!!editing} onClick={() => setEditing(season)}>Editar datas</button>

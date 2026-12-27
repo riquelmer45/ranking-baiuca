@@ -1,6 +1,6 @@
-import { resolveSeason } from '../../src/utils/season.js';
-import { col, db } from './firebase.js';
-import { readHistory, toSeasonPlayers } from './data.js';
+import { query, transaction } from '../db.js';
+import { brDate, insertMatch, lockSettings, readHistory, readPlayers, saveTotals } from '../store.js';
+import { toSeasonPlayers } from './data.js';
 import { balancedDraft, randomDraft } from './draft.js';
 import { ACTIVE_RULE, average, ruleById, winChance } from './scoring.js';
 
@@ -13,19 +13,6 @@ export function countVotes(match) {
     const votes = { red: 0, blue: 0, cancel: 0 };
     for (const v of Object.values(match.votes || {})) votes[v]++;
     return votes;
-}
-
-const matchRef = (id) => col.botMatches.doc(String(id));
-
-/** Próximo número de partida (#1, #2, ...), via contador em transação. */
-async function nextMatchId() {
-    const ref = col.botConfig.doc('counters');
-    return db.runTransaction(async (tx) => {
-        const snap = await tx.get(ref);
-        const next = (snap.data()?.lastMatchId ?? 0) + 1;
-        tx.set(ref, { lastMatchId: next }, { merge: true });
-        return next;
-    });
 }
 
 const isRealDiscordId = (id) => id && !id.startsWith('unlinked_');
@@ -51,9 +38,8 @@ export async function createMatch(guildId, mode, season, entries, createdBy) {
     const participantIds = entries.map(e => e.discordId).filter(isRealDiscordId);
     const voters = new Set([...participantIds, createdBy].filter(isRealDiscordId));
     const preview = voters.size < majority(entries.length);
-    const id = preview ? null : await nextMatchId();
     const match = {
-        id,
+        id: null,
         guildId,
         mode,
         season,
@@ -72,33 +58,40 @@ export async function createMatch(guildId, mode, season, entries, createdBy) {
         createdAt: Date.now(),
         finishedAt: null,
     };
-    if (!preview) await matchRef(id).set(match);
+    if (!preview) {
+        const [row] = await query('INSERT INTO bot_matches (data) VALUES ($1) RETURNING id', [JSON.stringify(match)]);
+        match.id = row.id;
+    }
     return match;
 }
 
+// A partida fica em bot_matches.data; o número dela (#1, #2, ...) é a coluna id.
+const updateMatch = (q, id, fields) =>
+    q('UPDATE bot_matches SET data = data || $2::jsonb WHERE id = $1', [id, JSON.stringify(fields)]);
+
+/** Lê a partida e a trava até o fim da transação, para dois votos não se atropelarem. */
+async function lockMatch(q, id) {
+    const [row] = await q('SELECT id, data FROM bot_matches WHERE id = $1 FOR UPDATE', [id]);
+    return row ? { ...row.data, id: row.id } : null;
+}
+
 export async function setMatchMessage(matchId, channelId, messageId) {
-    await matchRef(matchId).update({ channelId, messageId });
+    await updateMatch(query, matchId, { channelId, messageId });
 }
 
 export async function getMatch(matchId) {
-    const snap = await matchRef(matchId).get();
-    return snap.exists ? snap.data() : null;
+    const [row] = await query('SELECT id, data FROM bot_matches WHERE id = $1', [matchId]);
+    return row ? { ...row.data, id: row.id } : null;
 }
 
 /** Última partida pendente do servidor (opcionalmente, uma em que o usuário joga). */
 export async function findLatestPendingMatch(guildId, discordId) {
-    const snap = await col.botMatches.where('status', '==', 'pending').get();
-    const ids = snap.docs
-        .map((d) => d.data())
-        .filter((m) => m.guildId === guildId && (!discordId || m.participantIds.includes(discordId)))
-        .map((m) => m.id)
-        .sort((a, b) => b - a);
-    return ids[0] ?? null;
-}
-
-function brDate(now) {
-    const opts = { timeZone: 'America/Sao_Paulo' };
-    return `${now.toLocaleDateString('pt-BR', opts)} ${now.toLocaleTimeString('pt-BR', opts)}`;
+    const [row] = await query(
+        `SELECT id FROM bot_matches
+         WHERE data->>'status' = 'pending' AND data->>'guildId' = $1
+           AND ($2::text IS NULL OR data->'participantIds' ? $2)
+         ORDER BY id DESC LIMIT 1`, [guildId, discordId ?? null]);
+    return row?.id ?? null;
 }
 
 /**
@@ -107,7 +100,7 @@ function brDate(now) {
  * `history` com a variação real de cada jogador (usada para desfazer).
  * Chamada dentro da transação, depois de todas as leituras.
  */
-function applyResult(tx, match, winner, seasonPlayers) {
+async function applyResult(q, match, winner, seasonPlayers) {
     const rule = ruleById(match.rule);
     const winnerChance = winner === 'red' ? match.teamRedChance : 1 - match.teamRedChance;
     const P = rule.points(winnerChance);
@@ -116,27 +109,27 @@ function applyResult(tx, match, winner, seasonPlayers) {
     const losers = [];
     const changes = {};
 
-    const players = match.players.map((mp) => {
+    const players = [];
+    for (const mp of match.players) {
         const sp = seasonPlayers.get(mp.playerId);
         const won = mp.team === winner;
         const streak = [...sp.streak, won ? 'W' : 'L'].slice(-5);
-        const ref = col.players.doc(mp.playerId);
         let change;
         if (won) {
             change = P;
             winners.push(sp.name);
-            tx.update(ref, { total: sp.total + 1, vitorias: sp.vitorias + 1, derrotas: sp.derrotas, rating: sp.rating + P, streak });
+            await saveTotals(q, { id: sp.id, total: sp.total + 1, vitorias: sp.vitorias + 1, derrotas: sp.derrotas, rating: sp.rating + P, streak });
         } else {
             const newRating = Math.max(0, sp.rating - P);
             change = newRating - sp.rating;
             losers.push(sp.name);
-            tx.update(ref, { total: sp.total + 1, vitorias: sp.vitorias, derrotas: sp.derrotas + 1, rating: newRating, streak });
+            await saveTotals(q, { id: sp.id, total: sp.total + 1, vitorias: sp.vitorias, derrotas: sp.derrotas + 1, rating: newRating, streak });
         }
         changes[sp.name] = change;
-        return { ...mp, name: sp.name, change };
-    });
+        players.push({ ...mp, name: sp.name, change });
+    }
 
-    tx.create(col.history.doc(), {
+    await insertMatch(q, {
         date: brDate(now),
         timestamp: now.getTime(),
         winners,
@@ -149,7 +142,7 @@ function applyResult(tx, match, winner, seasonPlayers) {
         changes,
     });
 
-    tx.update(matchRef(match.id), {
+    await updateMatch(q, match.id, {
         status: 'finished',
         winner,
         points: P,
@@ -165,10 +158,9 @@ function applyResult(tx, match, winner, seasonPlayers) {
  * na mesma transação.
  */
 export async function castVote(matchId, discordId, vote) {
-    return db.runTransaction(async (tx) => {
-        const snap = await tx.get(matchRef(matchId));
-        if (!snap.exists) return { kind: 'not_found' };
-        const match = snap.data();
+    return transaction(async (q) => {
+        const match = await lockMatch(q, matchId);
+        if (!match) return { kind: 'not_found' };
         // Partida fechada não aceita votos. Sem isso, numa 5v5 (maioria 6) os votos
         // 7 a 10 também atingiam a maioria e aplicavam o resultado de novo.
         if (match.status !== 'pending') return { kind: 'closed', status: match.status };
@@ -182,38 +174,37 @@ export async function castVote(matchId, discordId, vote) {
         const winner = counts.red >= needed ? 'red' : counts.blue >= needed ? 'blue' : null;
 
         if (winner) {
-            const configSnap = await tx.get(col.config.doc('season_settings'));
-            const currentSeason = resolveSeason(configSnap.data()?.currentSeason);
+            const { currentSeason } = await lockSettings(q);
             if (match.season && match.season !== currentSeason) return { kind: 'old_season' };
-            const playerSnaps = await tx.getAll(...match.players.map((p) => col.players.doc(p.playerId)));
-            const players = playerSnaps.filter((s) => s.exists).map((s) => ({ id: s.id, ...s.data() }));
+            const ids = new Set(match.players.map((p) => p.playerId));
+            const players = (await readPlayers(q)).filter((p) => ids.has(p.id));
             if (players.length !== match.players.length ||
                 new Set(players.map(p => p.name)).size !== players.length) {
                 return { kind: 'invalid_roster' };
             }
-            const history = await readHistory(tx);
+            const history = await readHistory(q);
             const season = toSeasonPlayers(players, history, currentSeason);
 
-            applyResult(tx, { ...updated, season: currentSeason }, winner, new Map(season.map((p) => [p.id, p])));
+            await applyResult(q, { ...updated, season: currentSeason }, winner, new Map(season.map((p) => [p.id, p])));
             return { kind: 'recorded', closedAs: 'finished' };
         }
 
         if (counts.cancel >= needed) {
-            tx.update(matchRef(matchId), { votes: updated.votes, status: 'cancelled', finishedAt: Date.now() });
+            await updateMatch(q, matchId, { votes: updated.votes, status: 'cancelled', finishedAt: Date.now() });
             return { kind: 'recorded', closedAs: 'cancelled' };
         }
 
-        tx.update(matchRef(matchId), { [`votes.${discordId}`]: vote });
+        await updateMatch(q, matchId, { votes: updated.votes });
         return { kind: 'recorded', closedAs: 'pending' };
     });
 }
 
 /** Cancelamento direto (administradores). Não altera PDL. */
 export async function forceCancel(matchId) {
-    return db.runTransaction(async (tx) => {
-        const snap = await tx.get(matchRef(matchId));
-        if (!snap.exists || snap.data().status !== 'pending') return false;
-        tx.update(matchRef(matchId), { status: 'cancelled', finishedAt: Date.now() });
+    return transaction(async (q) => {
+        const match = await lockMatch(q, matchId);
+        if (match?.status !== 'pending') return false;
+        await updateMatch(q, matchId, { status: 'cancelled', finishedAt: Date.now() });
         return true;
     });
 }

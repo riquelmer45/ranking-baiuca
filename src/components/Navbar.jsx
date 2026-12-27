@@ -58,7 +58,8 @@ function Navbar() {
                         <option value="shurima">Shurima ⏳</option>
                     </select>
                 </div>
-                <span className="user-greeting" style={{ marginRight: '1rem' }}>Olá, {user.email?.split('@')[0] || 'Usuário'}</span>
+                <span className="user-greeting" style={{ marginRight: '1rem' }}>Olá, {user.username}</span>
+                <button onClick={() => navigate('/senha')} className="btn logout-btn" style={{ marginRight: '0.5rem', whiteSpace: 'nowrap' }}>Mudar senha</button>
                 <button onClick={handleLogout} className="btn logout-btn">Sair</button>
             </div>
         </nav>

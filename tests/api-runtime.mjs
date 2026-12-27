@@ -5,8 +5,7 @@ import { generateKeyPairSync, sign } from 'node:crypto';
 
 const { publicKey, privateKey } = generateKeyPairSync('ed25519');
 process.env.DISCORD_PUBLIC_KEY = Buffer.from(publicKey.export({ format: 'jwk' }).x, 'base64url').toString('hex');
-delete process.env.FIREBASE_SERVICE_ACCOUNT_JSON;
-process.env.GCLOUD_PROJECT = 'demo-baiuca-test';
+delete process.env.DATABASE_URL; // nenhum teste daqui chega ao banco
 const request = (path, headers = {}) => new Request('https://localhost/api/' + path, {
     method: 'POST', body: '{}', headers,
 });
@@ -32,10 +31,10 @@ test('Discord responde PONG a um PING assinado localmente', async () => {
     assert.deepEqual(await response.json(), { type: 1 });
 });
 
-test('ranking-refresh inicializa e recusa chamadas sem autenticação válida', async () => {
-    const { POST } = await import('../api/ranking-refresh.js');
-    for (const headers of [{}, { authorization: 'Bearer invalid' }]) {
-        const response = await POST(request('ranking-refresh', headers));
-        assert.equal(response.status, 401);
+test('rotas do site inicializam e recusam chamadas sem login', async () => {
+    for (const [path, method] of [['state','GET'], ['session','PUT'], ['players','POST'], ['matches','POST'], ['matches','DELETE'], ['season','POST'], ['season','PUT']]) {
+        const route = await import('../api/' + path + '.js');
+        const response = await route[method](new Request('https://localhost/api/' + path, { method }));
+        assert.equal(response.status, 401, method + ' ' + path);
     }
 });

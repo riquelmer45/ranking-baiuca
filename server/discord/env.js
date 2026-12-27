@@ -13,6 +13,4 @@ export const env = {
     /** Discord Developer Portal > General Information > Application ID. */
     get clientId() { return required('DISCORD_CLIENT_ID'); },
     get guildId() { return process.env.DISCORD_GUILD_ID || undefined; },
-    /** JSON da conta de serviço do Firebase em uma linha. */
-    get serviceAccountJson() { return process.env.FIREBASE_SERVICE_ACCOUNT_JSON || undefined; },
 };

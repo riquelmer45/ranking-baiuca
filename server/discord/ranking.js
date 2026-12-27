@@ -1,5 +1,5 @@
 import { editMessage, sendMessage } from './api.js';
-import { col } from './firebase.js';
+import { query } from '../db.js';
 import { loadState, OFFICIAL_MIN_GAMES, sortRanking } from './data.js';
 
 const MEDALS = ['🥇', '🥈', '🥉'];
@@ -46,22 +46,18 @@ export function buildRankingEmbed(state) {
     };
 }
 
-function normalize(guildId, d) {
-    return {
-        guildId,
-        draftChannelId: d.draftChannelId ?? null,
-        rankingChannelId: d.rankingChannelId ?? null,
-        rankingMessageId: d.rankingMessageId ?? null,
-    };
-}
+const SETTINGS = `SELECT guild_id AS "guildId", draft_channel_id AS "draftChannelId",
+    ranking_channel_id AS "rankingChannelId", ranking_message_id AS "rankingMessageId" FROM bot_guilds`;
 
 export async function getSettings(guildId) {
-    const snap = await col.botGuilds.doc(guildId).get();
-    return snap.exists ? normalize(guildId, snap.data()) : null;
+    return (await query(SETTINGS + ' WHERE guild_id = $1', [guildId]))[0] ?? null;
 }
 
-export async function saveSettings(guildId, values) {
-    await col.botGuilds.doc(guildId).set(values, { merge: true });
+export async function saveSettings(guildId, { draftChannelId, rankingChannelId, rankingMessageId }) {
+    await query(
+        `INSERT INTO bot_guilds VALUES ($1, $2, $3, $4) ON CONFLICT (guild_id) DO UPDATE
+         SET draft_channel_id = $2, ranking_channel_id = $3, ranking_message_id = $4`,
+        [guildId, draftChannelId, rankingChannelId, rankingMessageId]);
 }
 
 /**
@@ -83,19 +79,19 @@ export async function updateRanking(guildId, settings, state) {
         }
     }
     const sent = await sendMessage(settings.rankingChannelId, body);
-    await saveSettings(guildId, { rankingMessageId: sent.id });
+    await query('UPDATE bot_guilds SET ranking_message_id = $2 WHERE guild_id = $1', [guildId, sent.id]);
 }
 
 /** Atualiza o ranking de todos os servidores configurados. */
 export async function updateAllRankings() {
-    const [snap, state] = await Promise.all([col.botGuilds.get(), loadState()]);
-    await Promise.all(
-        snap.docs.map(async (d) => {
-            try {
-                await updateRanking(d.id, normalize(d.id, d.data()), state);
-            } catch (err) {
-                console.error(`Falha ao atualizar o ranking do servidor ${d.id}:`, err.message);
-            }
-        }),
-    );
+    const guilds = await query(SETTINGS + ' WHERE ranking_channel_id IS NOT NULL');
+    if (!guilds.length) return;
+    const state = await loadState();
+    await Promise.all(guilds.map(async (settings) => {
+        try {
+            await updateRanking(settings.guildId, settings, state);
+        } catch (err) {
+            console.error(`Falha ao atualizar o ranking do servidor ${settings.guildId}:`, err.message);
+        }
+    }));
 }

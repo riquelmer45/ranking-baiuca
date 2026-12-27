@@ -28,9 +28,15 @@ function Login() {
 
     const handleSubmit = async (e) => {
         e.preventDefault();
-        const success = await login(username, password);
-        if (success) {
-            const nome = username.split('@')[0];
+        setError('');
+        let message = '';
+        try {
+            await login(username, password);
+        } catch (error) {
+            message = error.message;
+        }
+        if (!message) {
+            const nome = username.trim();
 
             Swal.fire({
                 title: 'Acesso Confirmado!',
@@ -45,7 +51,7 @@ function Login() {
                 navigate('/');
             });
         } else {
-            setError('E-mail ou senha incorretos.');
+            setError(message);
         }
     };
 
@@ -59,8 +65,10 @@ function Login() {
                 <form onSubmit={handleSubmit} className="login-form">
                     {error && <div className="error-msg">{error}</div>}
                     <div className="input-group">
-                        <label>Usuário</label>
+                        <label htmlFor="login-nick">Nick</label>
                         <input
+                            id="login-nick"
+                            autoComplete="username"
                             type="text"
                             value={username}
                             onChange={(e) => setUsername(e.target.value)}
@@ -69,12 +77,14 @@ function Login() {
                         />
                     </div>
                     <div className="input-group">
-                        <label>Senha</label>
+                        <label htmlFor="login-password">Senha</label>
                         <input
+                            id="login-password"
+                            autoComplete="current-password"
                             type="password"
                             value={password}
                             onChange={(e) => setPassword(e.target.value)}
-                            placeholder="Senha (ex: senha)"
+                            placeholder="Sua senha"
                             required
                         />
                     </div>

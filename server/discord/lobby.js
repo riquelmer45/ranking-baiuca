@@ -1,5 +1,5 @@
 import { hasPerm, PERMS } from './api.js';
-import { col, db } from './firebase.js';
+import { query, transaction } from '../db.js';
 import { loadState } from './data.js';
 import { createMatch, setMatchMessage } from './match.js';
 import { BUTTON, buildMatchMessage } from './matchMessage.js';
@@ -11,8 +11,10 @@ export const MAX_PLAYERS = 10;
 const isValidCount = (n) => n >= MIN_PLAYERS && n <= MAX_PLAYERS && n % 2 === 0;
 
 // Na Vercel não existe memória entre requisições: o lobby de cada servidor fica
-// em bot_lobbies/{guildId} = { messageId, channelId, hostId, entries: [{ playerId, discordId }] }.
-const lobbyRef = (guildId) => col.botLobbies.doc(guildId);
+// em bot_lobbies.data = { messageId, channelId, hostId, entries: [{ playerId, discordId }] }.
+async function saveLobby(q, guildId, lobby) {
+    await q('UPDATE bot_lobbies SET data = $2 WHERE guild_id = $1', [guildId, JSON.stringify(lobby)]);
+}
 
 /** Junta os dados da temporada a cada entrada do lobby. */
 function withPlayers(lobby, state) {
@@ -85,25 +87,21 @@ export function buildLobbyMessage(lobby, state) {
 /** /lobby */
 export async function openLobby(ctx) {
     const state = await loadState();
-    const ref = lobbyRef(ctx.guildId);
-    const existing = await ref.get();
-    if (existing.exists) {
-        await ctx.fail(`Já existe um lobby ativo neste servidor em <#${existing.data().channelId}>. Termine ou feche-o primeiro.`);
-        return;
-    }
-
     const lobby = { messageId: null, channelId: ctx.channelId, hostId: ctx.userId, entries: [] };
     const author = state.findByDiscordId(ctx.userId);
     if (author) lobby.entries.push({ playerId: author.id, discordId: ctx.userId });
 
-    try {
-        await ref.create(lobby); // falha se outro /lobby tiver sido criado no mesmo instante
-    } catch {
-        await ctx.fail('Já existe um lobby ativo neste servidor. Termine ou feche-o primeiro.');
+    // Um lobby por servidor, mesmo com dois /lobby no mesmo instante.
+    const created = await query(
+        'INSERT INTO bot_lobbies VALUES ($1, $2) ON CONFLICT DO NOTHING RETURNING guild_id', [ctx.guildId, JSON.stringify(lobby)]);
+    if (!created.length) {
+        const [existing] = await query('SELECT data FROM bot_lobbies WHERE guild_id = $1', [ctx.guildId]);
+        const where = existing ? ` em <#${existing.data.channelId}>` : '';
+        await ctx.fail(`Já existe um lobby ativo neste servidor${where}. Termine ou feche-o primeiro.`);
         return;
     }
     const message = await ctx.send(buildLobbyMessage(lobby, state));
-    await ref.update({ messageId: message.id });
+    await saveLobby(query, ctx.guildId, { ...lobby, messageId: message.id });
 }
 
 /**
@@ -111,15 +109,14 @@ export async function openLobby(ctx) {
  * (ou null para apagá-lo). Recusa cliques em mensagens de lobbies já encerrados.
  */
 async function mutateLobby(ctx, change) {
-    const ref = lobbyRef(ctx.guildId);
-    return db.runTransaction(async (tx) => {
-        const snap = await tx.get(ref);
-        const lobby = snap.exists ? snap.data() : null;
+    return transaction(async (q) => {
+        const [row] = await q('SELECT data FROM bot_lobbies WHERE guild_id = $1 FOR UPDATE', [ctx.guildId]);
+        const lobby = row?.data;
         if (!lobby || lobby.messageId !== ctx.interaction.message?.id) return { error: 'Este lobby já foi encerrado.' };
         const result = change(lobby);
         if (result.error) return result;
-        if (result.lobby === null) tx.delete(ref);
-        else tx.set(ref, result.lobby);
+        if (result.lobby === null) await q('DELETE FROM bot_lobbies WHERE guild_id = $1', [ctx.guildId]);
+        else await saveLobby(q, ctx.guildId, result.lobby);
         return { lobby: result.lobby, before: lobby };
     });
 }

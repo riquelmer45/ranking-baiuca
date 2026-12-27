@@ -1,5 +1,5 @@
 import { useContext } from 'react';
-import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom';
+import { BrowserRouter as Router, Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import { AppProvider } from './context/AppContext';
 import { AppContext } from './context/AppState';
 import Navbar from './components/Navbar';
@@ -9,6 +9,7 @@ import MatchMakerPage from './pages/MatchMakerPage';
 import History from './pages/History';
 import HallOfFame from './pages/HallOfFame';
 import NewPlayer from './pages/NewPlayer';
+import ChangePassword from './pages/ChangePassword';
 import PlayerProfile from './pages/PlayerProfile';
 import ComparePlayers from './pages/ComparePlayers';
 import './App.css';
@@ -16,7 +17,11 @@ import './App.css';
 // Componente para proteger as rotas
 const PrivateRoute = ({ children }) => {
     const { user } = useContext(AppContext);
-    return user ? children : <Navigate to="/login" />;
+    const { pathname } = useLocation();
+    if (!user) return <Navigate to="/login" />;
+    // Com a senha provisória, a primeira coisa a fazer é escolher a própria.
+    if (user.mustChange && pathname !== '/senha') return <Navigate to="/senha" />;
+    return children;
 };
 
 function AppContent() {
@@ -29,6 +34,7 @@ function AppContent() {
                     <Routes>
                         <Route path="/hall-da-fama" element={<PrivateRoute><HallOfFame /></PrivateRoute>} />
                         <Route path="/login" element={<Login />} />
+                        <Route path="/senha" element={<PrivateRoute><ChangePassword /></PrivateRoute>} />
                         <Route path="/" element={
                             <PrivateRoute>
                                 <Ranking />

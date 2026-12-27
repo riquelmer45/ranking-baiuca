@@ -1,8 +1,10 @@
-import test from 'node:test';
+import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
-import { registerHooks } from 'node:module';
 import { seasonResults } from '../src/utils/competition.js';
 import { profileStats } from '../src/utils/profileStats.js';
+import { castVote, createMatch, findLatestPendingMatch } from '../server/discord/match.js';
+import { readHistory } from '../server/store.js';
+import { startTestDb } from './testDb.js';
 
 const season = 'Season 3';
 const roster = ['A','B','C','D','E','F'].map(name => ({ id: name, name, rating: 1000 }));
@@ -27,61 +29,53 @@ test('pódio vazio ou repetido é reconstruído sem alterar o registro original'
     }
 });
 
-// Intercepta apenas o adaptador local. Não inicializa o SDK nem acessa a rede.
-const adapter = new URL('../server/discord/firebase.js', import.meta.url).href;
-const hook = registerHooks({
-    load(url, context, next) {
-        if (url !== adapter) return next(url, context);
-        return { shortCircuit: true, format: 'module', source: 'export const db = {}, col = {};' };
-    }
-});
-const { db, col } = await import(adapter);
-const { castVote, createMatch } = await import('../server/discord/match.js');
-hook.deregister();
+const db = await startTestDb();
+after(() => db.reset());
 
-function simulation() {
+/** Partida pendente A (vermelho) x B (azul), com números velhos da temporada 2. */
+async function simulation(overrides = {}) {
+    await db.reset();
+    await db.query('UPDATE season_settings SET current_season = $1', [season]);
+    for (const p of roster) {
+        await db.query('INSERT INTO players VALUES ($1, $1, 19, 12, 7, 1100)', [p.id]);
+    }
     const match = {
-        id: 1, season, status: 'pending', participantIds: ['1','2'], votes: {},
-        teamRedChance: 0.5, players: [{ playerId: 'A', team: 'red' }, { playerId: 'B', team: 'blue' }]
+        season, status: 'pending', participantIds: ['1','2'], votes: {}, createdBy: '1', guildId: 'g',
+        teamRedChance: 0.5, players: [{ playerId: 'A', team: 'red' }, { playerId: 'B', team: 'blue' }], ...overrides
     };
-    const docs = new Map([['botMatches/1', match], ['config/season_settings', { currentSeason: season }]]);
-    for (const p of roster) docs.set('players/' + p.id, { ...p, vitorias: 12, derrotas: 7, total: 19 });
-    for (const key of ['players','config','history','botMatches']) col[key] = { doc: id => key + '/' + id };
-    const snapshot = key => ({ id: key.split('/')[1], exists: docs.has(key), data: () => docs.get(key) });
-    const writes = [];
-    const tx = {
-        get: key => key === col.history ? { docs: [] } : snapshot(key),
-        getAll: (...keys) => keys.map(snapshot),
-        update: (key, fields) => writes.push([key, fields]),
-        create: (key, fields) => writes.push([key, fields])
-    };
-    db.runTransaction = run => run(tx);
-    return { match, docs, writes };
+    const [{ id }] = await db.query('INSERT INTO bot_matches (data) VALUES ($1) RETURNING id', [JSON.stringify(match)]);
+    return id;
 }
+const player = async id => (await db.query('SELECT * FROM players WHERE id = $1', [id]))[0];
 
 test('bot fecha apenas com maioria e zera contadores da temporada anterior', async () => {
-    const { match, writes } = simulation();
-    assert.equal((await castVote(1,'1','red')).closedAs, 'pending');
-    assert.equal(writes.length, 1);
-    match.votes = { 1: 'red' };
-    assert.equal((await castVote(1,'2','red')).closedAs, 'finished');
-    for (const [id, wins] of [['A',1], ['B',0]]) {
-        const [, p] = writes.find(([key]) => key === 'players/' + id);
-        assert.deepEqual([p.total, p.vitorias, p.derrotas], [1, wins, 1 - wins]);
+    const id = await simulation();
+    assert.equal(await findLatestPendingMatch('g'), id);
+    assert.equal(await findLatestPendingMatch('g', '2'), id);
+    assert.equal(await findLatestPendingMatch('g', '9'), null);
+    assert.equal((await castVote(id,'9','red')).kind, 'not_player');
+    assert.equal((await castVote(id,'1','red')).closedAs, 'pending');
+    assert.equal((await player('A')).total, 19);
+    assert.equal((await castVote(id,'2','red')).closedAs, 'finished');
+    for (const [name, wins, rating] of [['A',1,1023], ['B',0,977]]) {
+        const p = await player(name);
+        assert.deepEqual([p.total, p.vitorias, p.derrotas, p.rating], [1, wins, 1 - wins, rating]);
     }
-    match.status = 'finished';
-    assert.equal((await castVote(1,'2','red')).kind, 'closed');
-    assert.equal(writes.filter(([key]) => key.startsWith('history/')).length, 1);
+    assert.equal((await castVote(id,'2','red')).kind, 'closed');
+    const history = await readHistory();
+    assert.equal(history.length, 1);
+    assert.deepEqual(history[0].changes, { A: 23, B: -23 });
+    assert.equal(await findLatestPendingMatch('g'), null);
 });
 
 test('bot não pontua com jogador ausente ou temporada já encerrada', async () => {
-    const { match, docs, writes } = simulation();
-    match.votes = { 1: 'red' };
-    docs.delete('players/B');
-    assert.equal((await castVote(1,'2','red')).kind, 'invalid_roster');
-    match.season = 'Season 2';
-    assert.equal((await castVote(1,'2','red')).kind, 'old_season');
-    assert.deepEqual(writes, []);
+    let id = await simulation({ votes: { 1: 'red' } });
+    await db.query("DELETE FROM players WHERE id = 'B'");
+    assert.equal((await castVote(id,'2','red')).kind, 'invalid_roster');
+    id = await simulation({ votes: { 1: 'red' }, season: 'Season 2' });
+    assert.equal((await castVote(id,'2','red')).kind, 'old_season');
+    assert.equal((await readHistory()).length, 0);
+    assert.equal((await player('A')).total, 19);
 });
 
 test('sorteio sem maioria possível retorna apenas uma prévia', async () => {
