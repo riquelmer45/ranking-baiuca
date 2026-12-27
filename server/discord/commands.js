@@ -3,9 +3,9 @@ import { hasPerm, PERMS } from './api.js';
 import { transaction } from '../db.js';
 import { lockSettings } from '../store.js';
 import { loadState, matchesOfSeason, OFFICIAL_MIN_GAMES, sortRanking, STARTING_RATING } from './data.js';
-import { MAX_PLAYERS, MIN_PLAYERS, openLobby } from './lobby.js';
-import { castVote, createMatch, describeOutcome, findLatestPendingMatch, forceCancel, setMatchMessage } from './match.js';
-import { buildMatchMessage, refreshMatchMessage } from './matchMessage.js';
+import { isValidCount, MAX_PLAYERS, MIN_PLAYERS, openLobby } from './lobby.js';
+import { castVote, createMatch, describeOutcome, findLatestPendingMatch, forceCancel } from './match.js';
+import { publishMatch, refreshMatchMessage } from './matchMessage.js';
 import { getSettings, saveSettings, updateAllRankings, updateRanking, winRateLabel } from './ranking.js';
 
 // Tipos de opção e permissões da API do Discord.
@@ -66,9 +66,9 @@ function collectEntries(raw, state) {
         };
     }
 
-    if (entries.length < MIN_PLAYERS || entries.length > MAX_PLAYERS || entries.length % 2 !== 0) {
+    if (!isValidCount(entries.length)) {
         return {
-            error: `São necessários entre ${MIN_PLAYERS} e ${MAX_PLAYERS} jogadores, em número par (encontrei ${entries.length}).`,
+            error: `São necessários entre ${MIN_PLAYERS} e ${MAX_PLAYERS} jogadores (encontrei ${entries.length}). Com número ímpar, um é sorteado para ficar de fora.`,
         };
     }
     return { entries };
@@ -80,8 +80,7 @@ async function runDraft(ctx, mode) {
     if (result.error) return ctx.fail(result.error);
 
     const match = await createMatch(ctx.guildId, mode, state.currentSeason, result.entries, ctx.userId);
-    const message = await ctx.send(buildMatchMessage(match));
-    if (match.status === 'pending') await setMatchMessage(match.id, message.channel_id, message.id);
+    await publishMatch(match, (body) => ctx.send(body));
 }
 
 const draftOption = {
@@ -231,8 +230,9 @@ export const commands = [
             if (isAdmin) {
                 const matchId = ownMatch ?? (await findLatestPendingMatch(ctx.guildId));
                 if (!matchId) return ctx.send('Não há partidas pendentes neste servidor.');
-                await forceCancel(matchId);
+                const cancelled = await forceCancel(matchId);
                 await refreshMatchMessage(matchId);
+                if (!cancelled) return ctx.send(`A partida #${matchId} já tinha sido encerrada.`);
                 return ctx.send(`Partida #${matchId} cancelada pela administração. Nenhum PDL foi alterado.`);
             }
             await ctx.send('Você não está em nenhuma partida pendente.');

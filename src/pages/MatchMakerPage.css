@@ -59,6 +59,9 @@
 .mm-side .mm-player { margin-top: 7px; width: 100%; padding: 9px 12px; }
 .mm-side .mm-player:disabled { opacity: 1; cursor: default; }
 .mm-side .mm-winner { width: 100%; margin-top: 16px; color: var(--side); border-color: var(--side); font-size: 16px; padding: 12px; }
+.mm-bench { margin: 0 21px 18px; padding: 14px 18px; border: 1px dashed var(--line); border-radius: 10px; }
+.mm-bench .mm-player { width: 100%; margin-top: 9px; padding: 9px 12px; }
+.mm-bench .mm-player:disabled { opacity: 1; cursor: default; }
 .mm .mm-result { text-align: center; padding: 36px 18px; }
 .mm-result h2 { margin: 14px 0; font-size: 30px; }
 .mm-result p { margin-bottom: 14px; }

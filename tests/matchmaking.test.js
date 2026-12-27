@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { allows, divisions, draftOptions, draw, outcome, swap, teamStrength } from '../src/utils/matchmaking.js';
+import { allows, divisions, draftOptions, draw, formations, outcome, swap, teamStrength } from '../src/utils/matchmaking.js';
 
 const ids = [...'ABCDEFGHIJ'];
 const players = ids.map(id => ({ id, name: id, rating: 1000 }));
@@ -13,6 +13,21 @@ test('divisões para todos os formatos e regras incompatíveis', () => {
     assert.deepEqual([5,6,7,8,10].map(n => divisions(ids.slice(0,n), []).length), [0,20,0,70,252]);
     assert.equal(divisions(ids, [...rules, {first:'B', second:'C', together:true}]).length, 0);
     assert.equal(draw([], null), null);
+});
+
+test('número ímpar deixa um jogador de fora e respeita as regras de quem joga', () => {
+    assert.deepEqual([5,6,7,8,9,10,11,12].map(n => formations([...'ABCDEFGHIJKL'].slice(0,n), []).length), [0,1,7,1,9,1,11,0]);
+    assert.equal(formations(ids.slice(0,6), [])[0].out, null);
+    for (const { out, choices } of formations(ids.slice(0,7), rules)) {
+        for (const split of choices) {
+            assert.deepEqual(split.map(t => t.length), [3,3]);
+            assert.deepEqual([...split.flat(), out].sort(), ids.slice(0,7));
+            assert.ok(allows(split, rules.filter(r => r.first !== out && r.second !== out)));
+        }
+    }
+    // Regras contraditórias entre A, B e C: só dá para jogar sem um dos três.
+    const clash = [...rules, { first: 'B', second: 'C', together: true }];
+    assert.deepEqual(formations(ids.slice(0,7), clash).map(f => f.out), ['A','B','C']);
 });
 
 test('o draft sempre permite terminar, sem violar regras ou repetir escolhas', () => {

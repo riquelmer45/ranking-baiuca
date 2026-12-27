@@ -8,9 +8,10 @@ import { hashPassword, normalizeUsername, temporaryPassword } from './password.j
 
 /** Erro com mensagem que pode ser mostrada ao usuário. */
 export class UserError extends Error {
-    constructor(message, status = 409) {
+    constructor(message, status = 409, extra = {}) {
         super(message);
         this.status = status;
+        this.extra = extra; // campos a mais na resposta JSON
     }
 }
 
@@ -80,14 +81,25 @@ export async function addPlayer(name) {
     });
 }
 
+/** Registro com os mesmos dois times (vença quem vencer) feito a partir de `since`. */
+export function findSameGame(history, teamA, teamB, season, since) {
+    const key = (a, b) => JSON.stringify([[...a].sort(), [...b].sort()].sort());
+    const wanted = key(teamA, teamB);
+    return history.find((m) => m.season === season && m.timestamp >= since && key(m.winners, m.losers) === wanted);
+}
+
+// Duas pessoas confirmando o mesmo jogo fazem isso em poucos minutos.
+const REPEAT_WINDOW_MS = 10 * 60_000;
+
 const isTeam = (team) => Array.isArray(team) && team.length > 0 && team.length <= 5 &&
     team.every((p) => typeof p?.id === 'string' && Number.isInteger(p.rating));
 
 /**
  * Registra uma partida do site. winners/losers: [{ id, rating }], com o PDL que a
  * tela mostrava. Se ele mudou, recusa, porque a prévia de pontos não vale mais.
+ * Os mesmos times registrados há pouco só passam com `rematch: true`.
  */
-export function recordMatch({ winners, losers, season }, author) {
+export function recordMatch({ winners, losers, season, rematch }, author) {
     if (!isTeam(winners) || !isTeam(losers) ||
         new Set([...winners, ...losers].map((p) => p.id)).size !== winners.length + losers.length) {
         throw new UserError('Confira os jogadores dos dois times antes de salvar.', 400);
@@ -97,6 +109,13 @@ export function recordMatch({ winners, losers, season }, author) {
         if (season !== currentSeason) throw new UserError('A temporada mudou. Atualize a página.');
         const players = await readPlayers(q);
         const history = await readHistory(q);
+        const names = new Map(players.map((p) => [p.id, p.name]));
+        const same = rematch !== true && findSameGame(history, winners.map((p) => names.get(p.id)),
+            losers.map((p) => names.get(p.id)), season, Date.now() - REPEAT_WINDOW_MS);
+        if (same) {
+            const by = same.createdBy === 'bot-discord' ? 'pelo bot do Discord' : `por ${same.createdBy}`;
+            throw new UserError(`Uma partida com estes mesmos times já foi registrada há pouco ${by}.`, 409, { duplicate: true });
+        }
         const current = new Map(getPlayersForSeason(players, history, season, season).map((p) => [p.id, p]));
         const load = (team) => team.map(({ id, rating }) => {
             const p = current.get(id);

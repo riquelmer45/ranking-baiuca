@@ -2,9 +2,10 @@ import { EPHEMERAL } from './api.js';
 import { commandMap, wrongChannelMessage } from './commands.js';
 import { makeContext } from './context.js';
 import { handleLobbyButton, handleLobbyUserSelect } from './lobby.js';
-import { castVote, describeOutcome, getMatch } from './match.js';
-import { buildMatchMessage, parseButtonId } from './matchMessage.js';
+import { castVote, describeOutcome } from './match.js';
+import { parseButtonId, showMatch } from './matchMessage.js';
 import { updateAllRankings } from './ranking.js';
+import { UserError } from '../store.js';
 
 // Tipos de interação e de resposta da API do Discord.
 const INTERACTION = { Ping: 1, Command: 2, Component: 3, Autocomplete: 4 };
@@ -14,6 +15,7 @@ async function safely(ctx, work) {
     try {
         await work();
     } catch (err) {
+        if (err instanceof UserError) return ctx.fail(err.message).catch(() => {});
         console.error('Erro ao processar interação:', err);
         await ctx.fail('Algo deu errado ao processar isso. Tente novamente.').catch(() => {});
     }
@@ -23,8 +25,7 @@ async function safely(ctx, work) {
 async function handleMatchButton(ctx, { matchId, action }) {
     const outcome = await castVote(matchId, ctx.userId, action);
     if (outcome.kind !== 'not_player' && outcome.kind !== 'not_found') {
-        const match = await getMatch(matchId);
-        if (match) await ctx.send(buildMatchMessage(match));
+        await showMatch(matchId, (body) => ctx.send(body));
     }
     if (outcome.kind !== 'recorded') await ctx.followUp(describeOutcome(outcome, action));
     if (outcome.closedAs === 'finished') await updateAllRankings();

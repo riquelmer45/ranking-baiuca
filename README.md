@@ -17,7 +17,7 @@ Baseado em [Laseury/ranking-baiuca](https://github.com/Laseury/ranking-baiuca), 
 api/             Funções da Vercel: session, state, players, matches, season (site) e discord (bot)
 db/schema.sql    Tabelas do banco
 server/          Banco (db.js), regras de gravação (store.js), login (auth.js) e bot (discord/)
-scripts/         db-setup, save-user e register-commands
+scripts/         db-setup, save-user e discord-setup
 src/             Site em React
 tests/           Testes, com um Postgres em memória
 bot/             Submódulo da versão antiga do bot. Usa Firebase e NÃO conversa com este banco.
@@ -65,11 +65,26 @@ As funções rodam por padrão em `iad1` (Washington), perto da região `us-east
 
 ## Bot do Discord
 
-1. Na Vercel, crie `DISCORD_PUBLIC_KEY`, `DISCORD_TOKEN` e `DISCORD_CLIENT_ID` (veja o `.env.example`) e faça um **Redeploy**.
-2. No [Discord Developer Portal](https://discord.com/developers/applications), em *General Information > Interactions Endpoint URL*, coloque `https://SEU-SITE.vercel.app/api/discord`.
-3. Com as mesmas variáveis no `.env`, registre os comandos: `npm run discord:register`.
+O site precisa estar publicado antes. Cada aplicação do Discord aceita um endereço só: use uma sua, separada da do site original.
 
-Cada aplicação do Discord aceita um endereço só. Use uma aplicação sua, separada da do site original.
+1. No [Discord Developer Portal](https://discord.com/developers/applications), crie uma aplicação (**New Application**). Em **Bot > Reset Token**, copie o token para `DISCORD_TOKEN=` no seu `.env`. Ele é uma senha: não mande para ninguém.
+2. Rode `npm run discord:setup`. Ele registra os comandos e mostra a chave pública e o link de convite.
+3. Abra o link e escolha o seu servidor.
+4. Na Vercel, crie `DISCORD_TOKEN` e `DISCORD_PUBLIC_KEY` e faça um **Redeploy**.
+5. Rode `npm run discord:setup -- https://SEU-SITE.vercel.app` para ligar o bot ao site.
+6. No Discord, um administrador usa `/config` para escolher os canais de sorteio e de ranking. Cada jogador usa `/mevincular`.
+
+### Fila e sorteio
+
+- `/lobby` abre a fila, de 6 a 11 jogadores. Usar de novo traz o painel para o canal atual sem perder quem já entrou. Depois de 12 horas, começa uma fila nova.
+- Com 7, 9 ou 11 jogadores, um é sorteado para ficar de fora, no bot e no site. Ele não ganha nem perde PDL. No site dá para trocá-lo por outro antes de registrar.
+
+### Para o mesmo jogo não pontuar duas vezes
+
+- A partida do bot fecha uma única vez, quando a maioria dos jogadores vota no mesmo time.
+- Um novo sorteio com jogadores de uma partida aberta substitui essa partida. Se ela já tem votos em um vencedor, o sorteio é recusado.
+- Se o jogo já foi registrado no site, a partida do bot fecha sem somar os pontos.
+- O site pede confirmação para registrar os mesmos dois times de novo em menos de 10 minutos.
 
 ## Atualização dos dados
 

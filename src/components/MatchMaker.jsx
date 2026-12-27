@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import confetti from 'canvas-confetti';
-import { allows, divisions, draftOptions, draw, meanRating, outcome, swap, teamStrength } from '../utils/matchmaking';
+import { allows, draftOptions, draw, formations, MAX_PLAYERS, meanRating, outcome, pickOne, rulesAmong, swap, teamStrength } from '../utils/matchmaking';
 
 const labels = ['Time A', 'Time B'];
 const modes = {
@@ -17,6 +17,10 @@ function Player({ player }) {
         <span className="mm-icon">{player.name.slice(0, 1).toUpperCase()}</span>
         <span className="mm-name"><b>{player.name}</b><small>{player.elo.name} · {player.rating} PDL</small></span>
     </>;
+}
+
+function Bench({ player }) {
+    return player && <p className="mm-hint">🪑 <b>{player.name}</b> foi sorteado para ficar de fora desta partida.</p>;
 }
 
 function Rules({ roster, rules, setRules }) {
@@ -73,7 +77,7 @@ function Manual({ players, onBack, onReview }) {
     </section>;
 }
 
-function Draft({ selected, choices, onBack, onReview }) {
+function Draft({ selected, out, choices, onBack, onReview }) {
     const [picks, setPicks] = useState([]);
     const allowed = draftOptions(choices, picks);
     const turn = picks.length % 2;
@@ -84,6 +88,7 @@ function Draft({ selected, choices, onBack, onReview }) {
             <h2 aria-live="polite">{done ? 'Draft concluído' : 'Vez do ' + labels[turn]}</h2>
             <button onClick={onBack}>Voltar à seleção</button>
         </div>
+        <Bench player={out}/>
         <div className="mm-sides">
             {teams.map((ids, i) => <div className={'mm-side side-' + i} key={i}>
                 <h3>{labels[i]} · {ids.length}/{selected.length / 2}</h3>
@@ -104,11 +109,12 @@ function Draft({ selected, choices, onBack, onReview }) {
     </section>;
 }
 
-function Review({ teams, roster, rules, mode, onChange, onBack, onSave, onRedraw }) {
+function Review({ teams, out, roster, rules, mode, onChange, onBack, onSave, onRedraw }) {
     const [chosen, setChosen] = useState(null);
     const [winner, setWinner] = useState(null);
     const [error, setError] = useState('');
     const [saving, setSaving] = useState(false);
+    const [duplicate, setDuplicate] = useState(false);
     const lock = useRef(false);
     const confirmation = useRef(null);
     useEffect(() => {
@@ -120,28 +126,30 @@ function Review({ teams, roster, rules, mode, onChange, onBack, onSave, onRedraw
     const gap = Math.abs(chance - 50);
     const level = gap <= 5 ? 'Muito equilibrada' : gap <= 10 ? 'Equilibrada' : 'Com favorito';
     const locked = winner !== null;
-    function change(next) {
+    function change(next, nextOut = out) {
         setChosen(null);
         setError('');
-        onChange(next);
+        onChange(next, nextOut);
     }
-    function pick(id, side) {
-        if (chosen === null || teams[side].includes(chosen)) {
+    const place = id => teams.findIndex(team => team.includes(id)); // -1 = de fora
+    function pick(id) {
+        if (chosen === null || chosen === id || place(chosen) === place(id)) {
             setChosen(chosen === id ? null : id);
             setError('');
             return;
         }
         const next = swap(teams, chosen, id);
-        if (!allows(next, rules)) return setError('Essa troca viola uma regra de dupla. Escolha outro jogador.');
-        change(next);
+        if (!allows(next, rulesAmong(next.flat(), rules))) return setError('Essa troca viola uma regra de dupla. Escolha outro jogador.');
+        change(next, chosen === out ? id : id === out ? chosen : out);
     }
     async function save() {
         if (lock.current) return;
         lock.current = true;
         setSaving(true);
         try {
-            await onSave(sides, winner);
+            await onSave(sides, winner, duplicate);
         } catch (err) {
+            setDuplicate(err.duplicate === true);
             setError(err.code ? 'Não foi possível registrar a partida. Confira a conexão e tente novamente.' : err.message);
             lock.current = false;
             setSaving(false);
@@ -158,29 +166,36 @@ function Review({ teams, roster, rules, mode, onChange, onBack, onSave, onRedraw
             <small>Chances pelo PDL médio · Diferença de {Math.abs(meanRating(sides[0]) - meanRating(sides[1])).toLocaleString('pt-BR', {maximumFractionDigits: 1})} PDL</small>
         </div>
         {!locked && <p role="status" className="mm-hint">{chosen === null
-            ? 'Para trocar jogadores, selecione um de cada time.'
-            : roster.get(chosen).name + ' selecionado. Escolha alguém do outro time para trocar.'}</p>}
+            ? 'Para trocar jogadores, selecione um de cada time' + (out ? ' ou quem está de fora.' : '.')
+            : roster.get(chosen).name + ' selecionado. Escolha com quem trocar.'}</p>}
         <div className="mm-sides">
             {sides.map((team, i) => <div key={i} className={'mm-side side-' + i}>
                 <div className="rb-line"><h3>{labels[i]}</h3><small>Média · {meanRating(team).toLocaleString('pt-BR', {maximumFractionDigits: 1})} PDL</small></div>
                 <p className="mm-pay"><b className="rb-win">Vitória +{odds[i].points}</b><b className="rb-loss">Derrota −{odds[1 - i].points}</b> PDL por jogador</p>
                 {team.map(p => <button className="mm-player" key={p.id} aria-pressed={chosen === p.id}
-                    disabled={locked} onClick={() => pick(p.id, i)}>
+                    disabled={locked} onClick={() => pick(p.id)}>
                     <Player player={p}/><small>+{odds[i].points} / −{Math.min(p.rating, odds[1 - i].points)}</small>
                 </button>)}
                 {!locked && <button className="mm-winner" disabled={chosen !== null} onClick={() => { setWinner(i); setError(''); }}>{labels[i]} venceu</button>}
             </div>)}
         </div>
+        {out && <div className="mm-bench">
+            <h3>🪑 De fora</h3>
+            <button className="mm-player" aria-pressed={chosen === out} disabled={locked} onClick={() => pick(out)}>
+                <Player player={roster.get(out)}/><small>Não ganha nem perde PDL</small>
+            </button>
+        </div>}
         {error && <p className="rb-note rb-loss" role="alert">{error}</p>}
         <div className="rb-line" ref={confirmation}>
             {locked ? <>
-                <b>Confirmar vitória do {labels[winner]} por +{odds[winner].points} PDL?</b>
-                <button disabled={saving} onClick={() => { setWinner(null); setError(''); }}>Voltar</button>
-                <button disabled={saving} className="mm-gold" onClick={save}>{saving ? 'Salvando…' : 'Confirmar resultado'}</button>
+                <b>{duplicate ? 'Foi outro jogo, com os mesmos times?'
+                    : `Confirmar vitória do ${labels[winner]} por +${odds[winner].points} PDL?`}</b>
+                <button disabled={saving} onClick={() => { setWinner(null); setError(''); setDuplicate(false); }}>Voltar</button>
+                <button disabled={saving} className="mm-gold" onClick={save}>{saving ? 'Salvando…' : duplicate ? 'Sim, registrar mais uma' : 'Confirmar resultado'}</button>
             </> : <>
                 <button onClick={() => change([...teams].reverse())}>Inverter times</button>
                 {chosen !== null && <button onClick={() => { setChosen(null); setError(''); }}>Cancelar troca</button>}
-                {onRedraw && <button onClick={() => change(onRedraw())}>Sortear novamente</button>}
+                {onRedraw && <button onClick={() => { const next = onRedraw(); change(next.teams, next.out); }}>Sortear novamente</button>}
             </>}
         </div>
     </section>;
@@ -196,37 +211,53 @@ export default function MatchMaker({ players, history, onMatchResult }) {
         window.scrollTo(0, 0);
     }, [stage]);
     const [teams, setTeams] = useState(null);
+    const [out, setOut] = useState(null); // quem ficou de fora, com número ímpar
+    const [choices, setChoices] = useState([]); // divisões do draft em andamento
     const [last, setLast] = useState(null);
     const [result, setResult] = useState(null);
     const [manual, setManual] = useState(false);
     const roster = useMemo(() => new Map(players.map(p => [p.id, p])), [players]);
     const selected = useMemo(() => ids.map(id => roster.get(id)).filter(Boolean), [ids, roster]);
-    const choices = useMemo(() => divisions(ids, rules), [ids, rules]);
+    const options = useMemo(() => formations(ids, rules), [ids, rules]);
+    const size = Math.floor(ids.length / 2);
     const missing = selected.length !== ids.length;
-    const ready = !missing && choices.length > 0;
-    const repeat = last && last.teams.flat().every(id => roster.has(id)) && allows(last.teams, rules);
+    const ready = !missing && options.length > 0;
+    const lastIds = last && [...last.teams.flat(), ...(last.out ? [last.out] : [])];
+    const repeat = last && lastIds.every(id => roster.has(id)) &&
+        allows(last.teams, rules.filter(r => r.first !== last.out && r.second !== last.out));
     const filtered = players.filter(p => p.name.toLowerCase().includes(query.trim().toLowerCase()));
     function toggle(id) {
         if (ids.includes(id)) {
             setIds(ids.filter(x => x !== id));
             setRules(rules.filter(r => r.first !== id && r.second !== id));
-        } else if (ids.length < 10) setIds([...ids, id]);
+        } else if (ids.length < MAX_PLAYERS) setIds([...ids, id]);
     }
     function randomize() {
-        return draw(choices, mode === 'smart' ? teamStrength(selected, history) : null);
+        const option = pickOne(options);
+        return { out: option.out, teams: draw(option.choices, mode === 'smart' ? teamStrength(selected, history) : null) };
     }
-    function review(next, isManual = false) {
+    function startDraft() {
+        const option = pickOne(options);
+        setOut(option.out);
+        setChoices(option.choices);
+        setStage('draft');
+    }
+    function arrange(nextTeams, nextOut) {
+        setTeams(nextTeams);
+        setOut(nextOut);
+    }
+    function review(nextTeams, nextOut = null, isManual = false) {
         setManual(isManual);
-        setTeams(next);
+        arrange(nextTeams, nextOut);
         setStage('review');
     }
     function back() {
         setStage('select');
         setQuery('');
     }
-    async function save(sides, winner) {
-        const points = await onMatchResult(sides[winner], sides[1 - winner]);
-        if (!manual) setLast({ teams, mode });
+    async function save(sides, winner, rematch) {
+        const points = await onMatchResult(sides[winner], sides[1 - winner], rematch);
+        if (!manual) setLast({ teams, out, mode });
         setResult({ sides, winner, points });
         setStage('result');
         if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
@@ -242,24 +273,25 @@ export default function MatchMaker({ players, history, onMatchResult }) {
         </p>)}
         <button className="mm-gold" onClick={back}>Nova partida</button>
     </section>;
-    if (stage === 'manual') return <Manual players={players} onBack={back} onReview={next => review(next, true)}/>;
-    if ((stage === 'review' && teams.flat().some(id => !roster.has(id))) || (stage === 'draft' && missing)) {
+    if (stage === 'manual') return <Manual players={players} onBack={back} onReview={next => review(next, null, true)}/>;
+    if ((stage === 'review' && [...teams.flat(), ...(out ? [out] : [])].some(id => !roster.has(id))) || (stage === 'draft' && missing)) {
         return <section className="rb-panel rb-line">Um jogador saiu do ranking. Revise a seleção.<button onClick={back}>Voltar</button></section>;
     }
-    if (stage === 'draft') return <Draft selected={selected} choices={choices} onBack={back} onReview={review}/>;
-    if (stage === 'review') return <Review teams={teams} roster={roster} rules={manual ? [] : rules}
-        mode={manual ? 'manual' : mode} onChange={setTeams} onBack={back} onSave={save}
+    if (stage === 'draft') return <Draft selected={selected.filter(p => p.id !== out)} out={roster.get(out)}
+        choices={choices} onBack={back} onReview={next => review(next, out)}/>;
+    if (stage === 'review') return <Review teams={teams} out={out} roster={roster} rules={manual ? [] : rules}
+        mode={manual ? 'manual' : mode} onChange={arrange} onBack={back} onSave={save}
         onRedraw={!manual && mode !== 'draft' ? randomize : null}/>;
 
     return <div className="rb-grid">
         <section className="rb-panel">
-            <div className="rb-line"><h2>Jogadores <small>{ids.length}/10</small></h2>
+            <div className="rb-line"><h2>Jogadores <small>{ids.length}/{MAX_PLAYERS}</small></h2>
                 <input type="search" aria-label="Buscar jogador" placeholder="Buscar jogador" value={query} onChange={e => setQuery(e.target.value)}/>
                 <button disabled={!ids.length} onClick={() => { setIds([]); setRules([]); setQuery(''); }}>Limpar</button>
             </div>
             <div className="mm-players">
                 {filtered.map(p => <button key={p.id} className="mm-player" aria-pressed={ids.includes(p.id)}
-                    disabled={ids.length === 10 && !ids.includes(p.id)} onClick={() => toggle(p.id)}>
+                    disabled={ids.length === MAX_PLAYERS && !ids.includes(p.id)} onClick={() => toggle(p.id)}>
                     <Player player={p}/><span className="mm-check" aria-hidden="true">{ids.includes(p.id) ? '✓' : '+'}</span>
                 </button>)}
                 {!filtered.length && <p>Nenhum jogador encontrado.</p>}
@@ -269,7 +301,7 @@ export default function MatchMaker({ players, history, onMatchResult }) {
             </div>
         </section>
         <section className="rb-panel mm-settings">
-            <div className="rb-line"><h2>Montar times</h2><small>{ready ? ids.length / 2 + ' × ' + ids.length / 2 : '3×3 · 4×4 · 5×5'}</small></div>
+            <div className="rb-line"><h2>Montar times</h2><small>{ready ? size + ' × ' + size + (ids.length % 2 ? ' · 1 de fora' : '') : '3×3 · 4×4 · 5×5'}</small></div>
             <div className="mm-modes">{Object.entries(modes).map(([id, [title, desc]], index) =>
                 <button key={id} aria-pressed={mode === id} onClick={() => setMode(id)}>
                     <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
@@ -286,15 +318,20 @@ export default function MatchMaker({ players, history, onMatchResult }) {
             <Rules key={JSON.stringify(ids)} roster={selected} rules={rules} setRules={setRules}/>
             <div className="mm-launch">
                 <p role="status" className={!ready && ids.length >= 6 ? 'rb-loss' : ''}>
-                    {missing ? 'Limpe a seleção para remover jogadores indisponíveis.' : ids.length < 6 ? 'Selecione de 6 a 10 jogadores.'
-                        : ids.length % 2 ? 'Selecione um número par de jogadores.' : !ready ? 'Não há divisão possível. Remova uma das regras.'
+                    {missing ? 'Limpe a seleção para remover jogadores indisponíveis.' : ids.length < 6 ? `Selecione de 6 a ${MAX_PLAYERS} jogadores.`
+                        : !ready ? 'Não há divisão possível. Remova uma das regras.'
+                        : ids.length % 2 ? 'Tudo pronto. Com número ímpar, um jogador é sorteado para ficar de fora.'
                         : 'Tudo pronto para formar os times.'}
                 </p>
-                <button className="mm-gold" disabled={!ready} onClick={() => mode === 'draft' ? setStage('draft') : review(randomize())}>
+                <button className="mm-gold" disabled={!ready} onClick={() => {
+                    if (mode === 'draft') return startDraft();
+                    const next = randomize();
+                    review(next.teams, next.out);
+                }}>
                     {mode === 'draft' ? 'Iniciar draft' : 'Sortear times'}
                 </button>
                 {last && <button disabled={!repeat} onClick={() => {
-                    setIds(last.teams.flat()); setMode(last.mode); review(last.teams);
+                    setIds(lastIds); setMode(last.mode); review(last.teams, last.out);
                 }}>Repetir última partida</button>}
                 {last && !repeat && <small>Confira os jogadores e as regras antes de repetir.</small>}
             </div>

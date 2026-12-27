@@ -10,6 +10,13 @@ export function shuffle(items) {
     return arr;
 }
 
+/** Com número ímpar, sorteia quem fica de fora. */
+export function benchOne(entries) {
+    if (entries.length % 2 === 0) return { playing: entries, sitOut: null };
+    const [sitOut, ...playing] = shuffle(entries);
+    return { playing, sitOut };
+}
+
 export function randomDraft(players) {
     const shuffled = shuffle(players);
     const half = shuffled.length / 2;

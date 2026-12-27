@@ -1,7 +1,7 @@
 import { query, transaction } from '../db.js';
-import { brDate, insertMatch, lockSettings, readHistory, readPlayers, saveTotals } from '../store.js';
+import { brDate, findSameGame, insertMatch, lockSettings, readHistory, readPlayers, saveTotals, UserError } from '../store.js';
 import { toSeasonPlayers } from './data.js';
-import { balancedDraft, randomDraft } from './draft.js';
+import { balancedDraft, benchOne, randomDraft } from './draft.js';
 import { ACTIVE_RULE, average, ruleById, winChance } from './scoring.js';
 
 /** Nome gravado em `history.createdBy` (o site grava o login de quem registrou). */
@@ -18,10 +18,39 @@ export function countVotes(match) {
 const isRealDiscordId = (id) => id && !id.startsWith('unlinked_');
 
 /**
- * Sorteia os times com o PDL da temporada, grava a partida e devolve ela.
- * entries: [{ player: jogadorDaTemporada, discordId }]
+ * Tira de cena as partidas abertas com algum destes jogadores, para um novo sorteio
+ * não deixar duas partidas valendo pontos pelo mesmo jogo. Se alguém já votou num
+ * vencedor, recusa: o resultado daquela partida se perderia.
  */
-export async function createMatch(guildId, mode, season, entries, createdBy) {
+async function replaceOpenMatches(q, guildId, season, playerIds) {
+    const open = await q(
+        `SELECT id, data FROM bot_matches
+         WHERE data->>'status' = 'pending' AND data->>'guildId' = $1 AND data->>'season' = $2
+         ORDER BY id FOR UPDATE`, [guildId, season]);
+    const replaced = [];
+    for (const { id, data } of open) {
+        if (!data.players.some((p) => playerIds.has(p.playerId))) continue;
+        const votes = countVotes(data);
+        if (votes.red + votes.blue > 0) {
+            throw new UserError(
+                `A partida **#${id}** tem jogadores deste sorteio e já recebeu votos. ` +
+                'Terminem a votação dela ou usem `/cancelar` antes de sortear de novo.');
+        }
+        await updateMatch(q, id, { status: 'cancelled', cancelReason: 'replaced', finishedAt: Date.now() });
+        replaced.push(id);
+    }
+    return replaced;
+}
+
+/**
+ * Sorteia os times com o PDL da temporada, grava a partida e devolve ela, com
+ * `replaced` = números das partidas abertas que este sorteio substituiu.
+ * all: [{ player: jogadorDaTemporada, discordId }]; com número ímpar, um fica de fora.
+ * Passe `q` para gravar dentro de uma transação já aberta.
+ */
+export async function createMatch(guildId, mode, season, all, createdBy, q) {
+    if (!q) return transaction((tx) => createMatch(guildId, mode, season, all, createdBy, tx));
+    const { playing: entries, sitOut } = benchOne(all);
     const pool = entries.map((e) => ({ id: e.player.id, mmr: e.player.rating, entry: e }));
     const { red, blue } = mode === 'balanced' ? balancedDraft(pool) : randomDraft(pool);
     const redChance = winChance(average(red.map((p) => p.mmr)), average(blue.map((p) => p.mmr)));
@@ -49,6 +78,7 @@ export async function createMatch(guildId, mode, season, entries, createdBy) {
         winner: null,
         points: null,
         players: [...red.map((p) => toPlayer(p, 'red')), ...blue.map((p) => toPlayer(p, 'blue'))],
+        sitOut: sitOut && { playerId: sitOut.player.id, name: sitOut.player.name, discordId: sitOut.discordId },
         // Só IDs reais do Discord (jogadores sem vínculo não votam).
         participantIds,
         votes: {},
@@ -58,11 +88,15 @@ export async function createMatch(guildId, mode, season, entries, createdBy) {
         createdAt: Date.now(),
         finishedAt: null,
     };
+    let replaced = [];
     if (!preview) {
-        const [row] = await query('INSERT INTO bot_matches (data) VALUES ($1) RETURNING id', [JSON.stringify(match)]);
+        // Um sorteio por vez em cada servidor, mesmo com dois cliques juntos.
+        await q('SELECT pg_advisory_xact_lock(hashtext($1))', ['sorteio:' + guildId]);
+        replaced = await replaceOpenMatches(q, guildId, season, new Set(all.map((e) => e.player.id)));
+        const [row] = await q('INSERT INTO bot_matches (data) VALUES ($1) RETURNING id', [JSON.stringify(match)]);
         match.id = row.id;
     }
-    return match;
+    return { ...match, replaced };
 }
 
 // A partida fica em bot_matches.data; o número dela (#1, #2, ...) é a coluna id.
@@ -183,6 +217,15 @@ export async function castVote(matchId, discordId, vote) {
                 return { kind: 'invalid_roster' };
             }
             const history = await readHistory(q);
+            // O mesmo jogo já entrou pelo site enquanto esta partida estava aberta.
+            const team = (side) => match.players.filter((p) => p.team === side)
+                .map((mp) => players.find((p) => p.id === mp.playerId).name);
+            if (findSameGame(history, team('red'), team('blue'), currentSeason, match.createdAt)) {
+                await updateMatch(q, matchId, {
+                    votes: updated.votes, status: 'cancelled', cancelReason: 'already_recorded', finishedAt: Date.now(),
+                });
+                return { kind: 'already_recorded' };
+            }
             const season = toSeasonPlayers(players, history, currentSeason);
 
             await applyResult(q, { ...updated, season: currentSeason }, winner, new Map(season.map((p) => [p.id, p])));
@@ -214,6 +257,8 @@ export function describeOutcome(outcome, vote) {
     switch (outcome.kind) {
         case 'invalid_roster':
             return 'Há jogadores ausentes ou duplicados. Cancele e refaça o sorteio. Nenhum ponto foi aplicado.';
+        case 'already_recorded':
+            return 'Este jogo já tinha sido registrado no site. A partida foi fechada sem somar os pontos de novo.';
         case 'old_season':
             return 'Partida de outra temporada. Cancele e crie uma nova partida.';
         case 'not_found':

@@ -8,7 +8,7 @@ export const endpoint = (run) => async (request) => {
     try {
         return await run(request);
     } catch (err) {
-        if (err instanceof UserError) return Response.json({ error: err.message }, { status: err.status });
+        if (err instanceof UserError) return Response.json({ error: err.message, ...err.extra }, { status: err.status });
         console.error(err);
         return Response.json({ code: 'internal' }, { status: 500 });
     }

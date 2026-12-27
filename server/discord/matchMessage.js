@@ -1,10 +1,15 @@
 import { getElo } from '../../src/utils/elo.js';
 import { editMessage } from './api.js';
-import { countVotes, getMatch, majority } from './match.js';
+import { countVotes, getMatch, majority, setMatchMessage } from './match.js';
 import { average, formatPercent, ruleById } from './scoring.js';
 
 export const COLORS = { pending: 0xc89b3c, red: 0xed4245, blue: 0x3498db, cancelled: 0x747f8d };
 const TEAM_LABEL = { red: '🔴 Time Vermelho', blue: '🔵 Time Azul' };
+
+const CANCELLED = {
+    replaced: '**Partida substituída** por um novo sorteio. Nenhum PDL foi alterado.',
+    already_recorded: '**Jogo já registrado pelo site.** Os pontos não foram somados de novo.',
+};
 
 // Estilos de botão da API do Discord.
 export const BUTTON = { Primary: 1, Secondary: 2, Success: 3, Danger: 4 };
@@ -49,6 +54,12 @@ export function buildMatchMessage(match) {
         fields: [teamField(match, 'red'), teamField(match, 'blue')],
     };
 
+    if (match.sitOut) {
+        const { name, discordId } = match.sitOut;
+        const mention = discordId && !discordId.startsWith('unlinked_') ? ` (<@${discordId}>)` : '';
+        embed.fields.push({ name: '🪑 De fora', value: `**${name}**${mention} · sorteado, não ganha nem perde PDL` });
+    }
+
     if (match.status === 'preview') {
         embed.title = '⚔️ Prévia dos times';
         embed.color = COLORS.pending;
@@ -70,7 +81,7 @@ export function buildMatchMessage(match) {
         embed.description = `🎉 **Vitória do ${TEAM_LABEL[match.winner]}!** ±${match.points} PDL. Registrado no ranking do site.`;
     } else {
         embed.color = COLORS.cancelled;
-        embed.description = '**Partida cancelada.** Nenhum PDL foi alterado.';
+        embed.description = CANCELLED[match.cancelReason] ?? '**Partida cancelada.** Nenhum PDL foi alterado.';
     }
 
     const disabled = match.status !== 'pending';
@@ -98,14 +109,37 @@ export function buildMatchMessage(match) {
     };
 }
 
+/**
+ * Mostra a partida com send(corpo) e confere depois se ela mudou nesse meio-tempo.
+ * Com votos simultâneos as edições podem chegar fora de ordem; assim a última
+ * sempre traz o estado atual.
+ */
+export async function showMatch(matchId, send) {
+    let shown;
+    for (let i = 0; i < 5; i++) {
+        const match = await getMatch(matchId);
+        const body = match && JSON.stringify(match);
+        if (!match || body === shown) return;
+        await send(buildMatchMessage(match), match);
+        shown = body;
+    }
+}
+
 /** Reedita a mensagem da partida (quando o voto vem de um comando, não do botão). */
 export async function refreshMatchMessage(matchId) {
-    const match = await getMatch(matchId);
-    if (!match?.channelId || !match.messageId) return match;
     try {
-        await editMessage(match.channelId, match.messageId, buildMatchMessage(match));
+        await showMatch(matchId, async (body, { channelId, messageId }) => {
+            if (channelId && messageId) await editMessage(channelId, messageId, body);
+        });
     } catch (err) {
         console.warn(`Não foi possível editar a mensagem da partida #${matchId}:`, err.message);
     }
-    return match;
+}
+
+/** Publica a partida recém-sorteada com post(corpo) e atualiza as que ela substituiu. */
+export async function publishMatch(match, post) {
+    const message = await post(buildMatchMessage(match));
+    if (match.status !== 'pending') return;
+    await setMatchMessage(match.id, message.channel_id, message.id);
+    for (const id of match.replaced) await refreshMatchMessage(id);
 }

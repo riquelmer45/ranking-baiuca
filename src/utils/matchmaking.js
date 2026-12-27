@@ -29,6 +29,25 @@ export function divisions(ids, rules) {
     return result;
 }
 
+export const MAX_PLAYERS = 11;
+
+/** Regras que ainda valem entre estes jogadores (sem as de quem ficou de fora). */
+export const rulesAmong = (ids, rules) => rules.filter(r => ids.includes(r.first) && ids.includes(r.second));
+
+/**
+ * Formações possíveis: [{ out, choices }]. Com número ímpar há uma para cada jogador
+ * que pode ficar de fora sem tornar as regras impossíveis; com número par, out é null.
+ */
+export function formations(ids, rules) {
+    const benches = ids.length % 2 ? ids : [null];
+    return benches.map(out => {
+        const playing = ids.filter(id => id !== out);
+        return { out, choices: divisions(playing, rulesAmong(playing, rules)) };
+    }).filter(f => f.choices.length);
+}
+
+export const pickOne = list => list[Math.floor(Math.random() * list.length)];
+
 export function draftOptions(choices, picks) {
     const turn = picks.length % 2;
     return new Set(choices
@@ -80,5 +99,5 @@ export function draw(choices, strength) {
         const min = Math.min(...gaps);
         pool = choices.filter((_, i) => gaps[i] - min < 1e-8);
     }
-    return pool[Math.floor(Math.random() * pool.length)];
+    return pickOne(pool);
 }

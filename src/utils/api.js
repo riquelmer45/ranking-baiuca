@@ -18,5 +18,6 @@ export async function api(method, path, body) {
     const error = new Error(data?.error ?? 'Erro no servidor.');
     if (!data?.error) error.code = 'server';
     error.status = response.status;
+    error.duplicate = data?.duplicate === true;
     throw error;
 }

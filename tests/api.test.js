@@ -85,6 +85,15 @@ test('partida pontua, recusa dados velhos e a exclusão desfaz tudo', async () =
     assert.equal(history[0].createdBy, 'ana');
     assert.equal(typeof history[0].timestamp, 'number');
     assert.equal((await call(matches, 'POST', game)).status, 409); // PDL da tela ficou velho
+    // Outra pessoa confirma o mesmo jogo com a tela já atualizada.
+    const again = { winners: seat(after, 'A'), losers: seat(after, 'B'), season: 'Season 1' };
+    const refused = await call(matches, 'POST', again);
+    assert.deepEqual([refused.status, refused.body.duplicate], [409, true]);
+    assert.equal((await call(matches, 'POST', { ...again, winners: again.losers, losers: again.winners })).body.duplicate, true);
+    assert.equal((await load()).history.length, 1);
+    // Revanche de verdade, confirmada: entra. Depois é desfeita.
+    assert.equal((await call(matches, 'POST', { ...again, rematch: true })).status, 200);
+    assert.equal((await call(matches, 'DELETE', { id: (await load()).history[0].id })).status, 200);
     assert.equal((await call(matches, 'POST', { ...game, losers: game.winners })).status, 400);
     assert.equal((await call(matches, 'DELETE', { id: history[0].id })).status, 200);
     assert.equal((await call(matches, 'DELETE', { id: history[0].id })).status, 404);

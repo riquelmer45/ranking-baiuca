@@ -10,7 +10,5 @@ export const env = {
     get publicKey() { return required('DISCORD_PUBLIC_KEY'); },
     /** Discord Developer Portal > Bot > Token. */
     get token() { return required('DISCORD_TOKEN'); },
-    /** Discord Developer Portal > General Information > Application ID. */
-    get clientId() { return required('DISCORD_CLIENT_ID'); },
     get guildId() { return process.env.DISCORD_GUILD_ID || undefined; },
 };

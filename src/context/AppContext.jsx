@@ -102,8 +102,8 @@ export const AppProvider = ({ children }) => {
             selectSeason: season => setArchive(season === currentSeason ? null : season),
             changePassword: (current, next) => write('PUT', 'session', { current, next }),
             addPlayer: name => write('POST', 'players', { name }),
-            handleMatchResult: async (winners, losers) => (await write('POST', 'matches', {
-                winners: pick(winners), losers: pick(losers), season: currentSeason,
+            handleMatchResult: async (winners, losers, rematch) => (await write('POST', 'matches', {
+                winners: pick(winners), losers: pick(losers), season: currentSeason, rematch,
             })).points,
             deleteMatch: match => write('DELETE', 'matches', { id: match.id }),
             changeSeason: async () => {
